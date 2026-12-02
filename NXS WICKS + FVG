@@ -1,0 +1,1443 @@
+//@version=6
+indicator(
+     title = "NXS Boxed Wicks + Fresh Key-Level FVG",
+     shorttitle = "NXS Wicks + FVG",
+     overlay = true,
+     max_lines_count = 500,
+     max_labels_count = 500,
+     max_boxes_count = 500)
+max_bars_back(time, 3100)
+
+// ==========================================
+// 1. BOX RANGE (X-AXIS & Y-AXIS)
+// ==========================================
+bool   useStartDate   = input.bool(true, "Limit X-Axis by Start Date (Off = Use Max Scan Bars)", group = "1. Box Range (X & Y Axis)")
+int    startDate      = input.time(timestamp("2023-01-01T19:00:00-05:00"), "X-Axis Start Date", group = "1. Box Range (X & Y Axis)")
+
+string boxTopMode     = input.string("Auto (ATH)", "Y-Axis Box Top", options = ["Auto (ATH)", "Auto (Range High)", "Manual Price"], group = "1. Box Range (X & Y Axis)")
+float  manualTop      = input.float(0.0, "Manual Box Top Price", group = "1. Box Range (X & Y Axis)")
+
+string boxBotMode     = input.string("Auto (Closest Wick Top < Spot)", "Y-Axis Box Bottom", options = ["Auto (Closest Wick Top < Spot)", "Auto (Closest Wick Bot < Spot)", "Auto (Range Low)", "Manual Price"], group = "1. Box Range (X & Y Axis)")
+int    wickBelowRank  = input.int(1, "Auto Bottom: Nth Wick Below Session Low", minval = 1, maxval = 15, group = "1. Box Range (X & Y Axis)")
+float  extraBotAtrs   = input.float(3.0, "Look-Ahead Cushion Below Auto Bottom (Daily ATRs)", minval = 0.0, maxval = 20.0, step = 0.5, group = "1. Box Range (X & Y Axis)")
+float  manualBot      = input.float(0.0, "Manual Box Bottom Price", group = "1. Box Range (X & Y Axis)")
+
+bool   includeCurrent = input.bool(false, "Include Current Forming HTF Candle (Uncheck for Bar Replay)", group = "1. Box Range (X & Y Axis)")
+
+// ==========================================
+// 2. AUTO DAILY ATR & QUALITY FILTER
+// ==========================================
+string proxMode        = input.string("Daily ATR", "Cluster Spacing Mode", options = ["Daily ATR", "Percent (%)", "Ticks", "Price Points", "Off"], group = "2. Auto-ATR & Quality Filter")
+string atrMode         = input.string("Shock-Aware (Max ATR / Today TR)", "Daily ATR Regime", options = ["Shock-Aware (Max ATR / Today TR)", "Fast-Adaptive (Max 14D / 3D)", "Standard (14D ATR)"], group = "2. Auto-ATR & Quality Filter")
+int    atrSlowLen      = input.int(14, "Baseline Daily ATR Length", minval = 2, maxval = 50, group = "2. Auto-ATR & Quality Filter")
+int    atrFastLen      = input.int(3, "Fast Daily ATR Length", minval = 1, maxval = 14, group = "2. Auto-ATR & Quality Filter")
+float  atrMult         = input.float(0.15, "Daily ATR Spacing Multiplier", minval = 0.01, maxval = 2.0, step = 0.01, group = "2. Auto-ATR & Quality Filter")
+float  manualProxVal   = input.float(0.15, "Manual Spacing Value (If Not Daily ATR)", minval = 0.0, step = 0.05, group = "2. Auto-ATR & Quality Filter")
+bool   useQualityScore = input.bool(true, "Rank by Wick Quality Before Filtering", group = "2. Auto-ATR & Quality Filter")
+
+// ==========================================
+// 3. VOLATILITY GHOSTING STYLE (PASS 2)
+// ==========================================
+bool   enableGhosting  = input.bool(false, "Ghost Levels Suppressed by Vol Expansion", group = "3. Volatility Ghosting Style")
+string ghostColMode    = input.string("Custom Ghost Color", "Ghost Color Mode", options = ["Custom Ghost Color", "Fade Original TF Color"], group = "3. Volatility Ghosting Style")
+color  ghostColor      = input.color(#2962ff, "Custom Ghost Color", group = "3. Volatility Ghosting Style")
+int    ghostTransp     = input.int(78, "Ghost Transparency (0 = Solid, 95 = Faint)", minval = 0, maxval = 95, step = 1, group = "3. Volatility Ghosting Style")
+string ghostStyle      = input.string("Solid", "Ghost Line Style", options = ["Solid", "Dashed", "Dotted"], group = "3. Volatility Ghosting Style")
+int    ghostWidth      = input.int(2, "Ghost Line Width", minval = 1, maxval = 4, group = "3. Volatility Ghosting Style")
+bool   showGhostLabels = input.bool(false, "Show Labels on Ghost Lines", group = "3. Volatility Ghosting Style")
+
+// ==========================================
+// 4. CLUSTER PROMOTION STYLE (CONFLUENCE)
+// ==========================================
+bool   promoteClusters = input.bool(true, "Highlight High-Confluence Clusters", group = "4. Cluster Promotion Style")
+int    minClusterHits  = input.int(3, "Min Wicks to Promote", minval = 2, maxval = 10, group = "4. Cluster Promotion Style")
+string clusColMode     = input.string("Keep TF Color", "Cluster Color Mode", options = ["Keep TF Color", "Custom Cluster Color"], group = "4. Cluster Promotion Style")
+color  clusterColor    = input.color(color.new(#ffd54f, 5), "Custom Cluster Color", group = "4. Cluster Promotion Style")
+string clusterStyle    = input.string("Keep TF Style", "Cluster Line Style", options = ["Keep TF Style", "Solid", "Dashed", "Dotted"], group = "4. Cluster Promotion Style")
+string clusWidthMode   = input.string("Base + 1", "Cluster Line Width", options = ["Base + 1", "1", "2", "3", "4"], group = "4. Cluster Promotion Style")
+
+// ==========================================
+// 5. CHART DISPLAY & BOX BOUNDS STYLE
+// ==========================================
+string chartVisual     = input.string("Horizontal Lines (Left)", "Line Span Mode", options = ["None", "Horizontal Lines (Left)", "Full Width (Both)", "Short Right Rays"], group = "5. Chart Display & Box Bounds")
+bool   showLineLabels  = input.bool(false, "Show Candle Info Labels on Active Lines", group = "5. Chart Display & Box Bounds")
+bool   filterNearPrice = input.bool(false, "Only Draw Lines Near Current Price", group = "5. Chart Display & Box Bounds")
+float  maxDistPct      = input.float(5.0, "Max Drawn Line Distance (%)", minval = 0.1, maxval = 100.0, step = 0.5, group = "5. Chart Display & Box Bounds")
+int    rightOffset     = input.int(8, "Line Right Offset (Bars)", minval = 1, maxval = 50, group = "5. Chart Display & Box Bounds")
+
+bool   showBoxBounds   = input.bool(false, "Highlight Y-Axis Box Top / Bottom", group = "5. Chart Display & Box Bounds")
+color  boxBoundsCol    = input.color(color.new(#ffeb3b, 25), "Box Bounds Color", group = "5. Chart Display & Box Bounds")
+string boxBoundsSty    = input.string("Solid", "Box Bounds Line Style", options = ["Solid", "Dashed", "Dotted"], group = "5. Chart Display & Box Bounds")
+int    boxBoundsWidth  = input.int(2, "Box Bounds Line Width", minval = 1, maxval = 4, group = "5. Chart Display & Box Bounds")
+
+// ==========================================
+// 6. TIMEFRAME SLOTS (UP TO 3)
+// ==========================================
+bool   useTf1   = input.bool(true, "Enable Timeframe 1", group = "Timeframe 1")
+string tf1      = input.timeframe("1M", "Anchor Timeframe 1", group = "Timeframe 1")
+int    scan1    = input.int(120, "Max Candles to Scan", minval = 1, maxval = 500, group = "Timeframe 1")
+float  weight1  = input.float(40.0, "Base Quality Score", minval = 0.0, maxval = 100.0, group = "Timeframe 1")
+string filter1  = input.string("All Highs & Lows", "Wick Selection Rule", options = ["All Highs & Lows", "Actual Wicks Only", "Unmitigated Wicks Only"], group = "Timeframe 1")
+string style1   = input.string("Solid", "Line Style", options = ["Solid", "Dashed", "Dotted"], group = "Timeframe 1")
+int    width1   = input.int(3, "Line Width", minval = 1, maxval = 4, group = "Timeframe 1")
+color  topCol1  = input.color(color.new(#ffffff, 10), "Top Wick Color", group = "Timeframe 1")
+color  botCol1  = input.color(color.new(#ffffff, 10), "Bottom Wick Color", group = "Timeframe 1")
+
+bool   useTf2   = input.bool(true, "Enable Timeframe 2", group = "Timeframe 2")
+string tf2      = input.timeframe("1W", "Anchor Timeframe 2", group = "Timeframe 2")
+int    scan2    = input.int(260, "Max Candles to Scan", minval = 1, maxval = 500, group = "Timeframe 2")
+float  weight2  = input.float(25.0, "Base Quality Score", minval = 0.0, maxval = 100.0, group = "Timeframe 2")
+string filter2  = input.string("All Highs & Lows", "Wick Selection Rule", options = ["All Highs & Lows", "Actual Wicks Only", "Unmitigated Wicks Only"], group = "Timeframe 2")
+string style2   = input.string("Solid", "Line Style", options = ["Solid", "Dashed", "Dotted"], group = "Timeframe 2")
+int    width2   = input.int(2, "Line Width", minval = 1, maxval = 4, group = "Timeframe 2")
+color  topCol2  = input.color(color.new(#e0e0e0, 15), "Top Wick Color", group = "Timeframe 2")
+color  botCol2  = input.color(color.new(#e0e0e0, 15), "Bottom Wick Color", group = "Timeframe 2")
+
+bool   useTf3   = input.bool(true, "Enable Timeframe 3", group = "Timeframe 3")
+string tf3      = input.timeframe("1D", "Anchor Timeframe 3", group = "Timeframe 3")
+int    scan3    = input.int(260, "Max Candles to Scan", minval = 1, maxval = 500, group = "Timeframe 3")
+float  weight3  = input.float(10.0, "Base Quality Score", minval = 0.0, maxval = 100.0, group = "Timeframe 3")
+string filter3  = input.string("All Highs & Lows", "Wick Selection Rule", options = ["All Highs & Lows", "Actual Wicks Only", "Unmitigated Wicks Only"], group = "Timeframe 3")
+string style3   = input.string("Solid", "Line Style", options = ["Solid", "Dashed", "Dotted"], group = "Timeframe 3")
+int    width3   = input.int(1, "Line Width", minval = 1, maxval = 4, group = "Timeframe 3")
+color  topCol3  = input.color(color.new(#bdbdbd, 20), "Top Wick Color", group = "Timeframe 3")
+color  botCol3  = input.color(color.new(#bdbdbd, 20), "Bottom Wick Color", group = "Timeframe 3")
+
+// ==========================================
+// 7. HUD STYLE (TOGGLE ON FOR INVENTORY)
+// ==========================================
+bool   showHud         = input.bool(false, "Show Spot-Ladder HUD", group = "HUD Style")
+bool   showGhostsInHud = input.bool(true, "Include Ghosted Levels in HUD", group = "HUD Style")
+int    hudSideCount    = input.int(20, "HUD Levels Above & Below Spot", minval = 1, maxval = 20, group = "HUD Style")
+string hudPos          = input.string("Top Right", "HUD Position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left"], group = "HUD Style")
+string hudSize         = input.string("Normal", "HUD Text Size", options = ["Tiny", "Small", "Normal", "Large"], group = "HUD Style")
+color  bgColor         = input.color(color.new(#131722, 15), "HUD Background", group = "HUD Style")
+color  headerBg        = input.color(color.new(#2a2e39, 5), "Header Background", group = "HUD Style")
+color  spotBg          = input.color(color.new(#1e3a5f, 15), "Spot Row Background", group = "HUD Style")
+color  textColor       = input.color(color.white, "Text Color", group = "HUD Style")
+
+// ==========================================
+// 8. AUTO-LEVEL YELLOW -> CONFIRMED ENGINE (PRE-FVG HANDOFF)
+// ==========================================
+string grpAlert      = "8. NXS Level Arming & Alerts (Pre-FVG)"
+bool   colorLvlBars  = input.bool(true, "Color Candles on Level Arming -> Reclaim (Hands Off to FVG)", tooltip = "Paints Yellow on level tag and Reclaim hue on close back above/below. Immediately un-arms and hands candle ownership to the FVG box the instant a Fresh FVG prints.", group = grpAlert)
+bool   enableAlerts  = input.bool(false, "Enable Separate Yellow -> Confirmed Alerts", tooltip = "Off by default so your alert feed stays focused on Fresh Key-Level FVGs. Enable if you also want pre-FVG Yellow/Confirmed pings.", group = grpAlert)
+bool   alertOnYellow = input.bool(false, "Also Alert on Yellow Arming (Heads-Up)", group = grpAlert)
+string alertTiming   = input.string("Once Per Bar Close", "Alert Timing", options = ["Once Per Bar Close", "Once Per Bar (Intrabar)"], group = grpAlert)
+int    touchTol      = input.int(0, "Touch Tolerance (Ticks)", minval = 0, maxval = 50, group = grpAlert)
+string reactDirMode  = input.string("Bullish Only (Above)", "Reaction Direction", options = ["Both", "Bullish Only (Above)", "Bearish Only (Below)"], group = grpAlert)
+string reactTrigMode = input.string("Bounce & Reclaim (Any Close)", "Trigger Condition", options = ["Bounce & Reclaim (Any Close)", "Wick Probe Only (Same-Bar)"], group = grpAlert)
+int    confirmDelay  = input.int(1, "Deciding Phase (Confirmation Candles)", minval = 0, maxval = 20, group = grpAlert)
+int    confirmDur    = input.int(5, "Confirmed Cooldown Duration (X Candles)", minval = 1, maxval = 100, group = grpAlert)
+bool   cancelOnBreak = input.bool(true, "Reset Window if Candle Closes Back Across Level", group = grpAlert)
+int    lvlCoolMins   = input.int(0, "Per-Level Cooldown After FVG Handoff (Minutes, 0 = Off)", minval = 0, maxval = 480, tooltip = "0 = Off (zero boxes or alerts muted). When > 0, mutes repeat alerts and Section 8 re-arming on that specific level for X minutes after an FVG prints without hiding FVG boxes.", group = grpAlert)
+color  lvlYellowCol  = input.color(#ffeb3b, "Level Tagged / Deciding Color (Yellow)", group = grpAlert)
+color  lvlBullCol    = input.color(#26a69a, "Level Reclaimed — Bull Watch Color (Pre-FVG)", group = grpAlert)
+color  lvlBearCol    = input.color(#ff9800, "Level Reclaimed — Bear Watch Color (Pre-FVG)", group = grpAlert)
+
+// ==========================================
+// 9. FRESH KEY-LEVEL FVG ENGINE & CANDLE COLORING (30s — VERBATIM DETECTION)
+// ==========================================
+string grpFvg           = "9. Fresh Key-Level FVG Engine (30s)"
+bool   enableFvg        = input.bool(true, "Enable Fresh Key-Level FVGs", group = grpFvg)
+string fvgInteractMode  = input.string("Sweep / Touch + Tight Window", "Level Interaction Mode", options = ["Sweep / Touch + Tight Window", "Direct 3-Candle Straddle", "NXS Confirmed Gate"], tooltip = "Sweep / Touch + Tight Window lets the level do whatever it wants, then catches ONLY the first fresh displacement FVG right off the touch. Direct Straddle requires one of the 3 FVG candles to touch the level. NXS Confirmed Gate waits for Section 8's Yellow -> Confirmed reclaim first.", group = grpFvg)
+string fvgDirMode       = input.string("Bullish Only", "FVG Direction Filter", options = ["Bullish Only", "Bearish Only", "Both", "Follow Section 8"], group = grpFvg)
+int    fvgArmBars       = input.int(4, "Fresh Window After Touch (Bars)", minval = 1, maxval = 20, tooltip = "4 bars on 30s = 2 minutes. Keeps focus strictly on the right side of the V off the level.", group = grpFvg)
+float  fvgMaxHeadroom   = input.float(1.50, "Max Headroom Above/Below Level (x Chart ATR, 0 = Off)", minval = 0.0, maxval = 10.0, step = 0.25, tooltip = "Mutes late FVGs once markup has already taken off. Gap origin must stay within this many Chart ATRs of the touched level.", group = grpFvg)
+int    fvgTouchTol      = input.int(0, "Level Touch Tolerance (Ticks)", minval = 0, maxval = 50, group = grpFvg)
+bool   fvgRequireAway   = input.bool(true, "Require Candle 3 Close Away From Level", tooltip = "Bullish FVG must close above the touched level; Bearish FVG must close below it.", group = grpFvg)
+bool   fvgOnePerTouch   = input.bool(true, "First Fresh FVG Per Touch Only (Mute Markup Chain)", group = grpFvg)
+
+int    fvgAtrLen        = input.int(14, "Chart-TF ATR Length", minval = 1, group = grpFvg)
+float  fvgAtrMult       = input.float(0.45, "Min FVG Gap Size (x Chart ATR)", minval = 0.0, step = 0.05, tooltip = "Filters out thin-book micro tick gaps on 30s ES/NQ.", group = grpFvg)
+float  fvgMaxAtrMult    = input.float(2.50, "Max FVG Gap Size (x Chart ATR, 0 = Off)", minval = 0.0, maxval = 20.0, step = 0.25, tooltip = "Rejects giant news/repricing gaps that swallow the screen and ruin precision risk sizing.", group = grpFvg)
+bool   fvgBlockTimeGaps = input.bool(true, "Block Session / Weekend / Halt Time Gaps", tooltip = "Rejects any 3-candle FVG spanning a weekend open, 5pm CME break, or trading halt.", group = grpFvg)
+bool   fvgBodyFilter    = input.bool(true, "Require Directional Displacement Candle 2", group = grpFvg)
+float  fvgMinBody       = input.float(0.50, "Min Candle 2 Body Ratio", minval = 0.10, maxval = 0.95, step = 0.05, group = grpFvg)
+
+bool   fvgColorCandles     = input.bool(true, "Color Candles on Fresh FVG (Entry -> Confirmed / Yellow Retest)", tooltip = "Paints Candle 3 with your Birth/Entry color, holds Confirmed Green/Red for X bars outside the box, and flips Yellow strictly when price dips back inside the box.", group = grpFvg)
+int    fvgColorBars        = input.int(5, "Confirmed Candle Duration (X Bars Outside Box)", minval = 1, maxval = 100, group = grpFvg)
+int    fvgMaxYellowBars    = input.int(12, "Max Yellow Retest Bars Inside Box Before Retiring", minval = 1, maxval = 100, tooltip = "Caps total Yellow bars per box so a dead choppy box never loops forever.", group = grpFvg)
+bool   fvgReYellowOnRetest = input.bool(true, "Flip Yellow When Price Dips Inside Box", tooltip = "If price pulls back inside the box without consuming it, paints Yellow until price closes back outside.", group = grpFvg)
+color  fvgBirthBullCol     = input.color(#69f0ae, "FVG Birth / Potential Entry — Bull Color", group = grpFvg)
+color  fvgBirthBearCol     = input.color(#ff8a80, "FVG Birth / Potential Entry — Bear Color", group = grpFvg)
+color  fvgGreenCol         = input.color(#00e676, "Confirmed Outside Box — Bull Color", group = grpFvg)
+color  fvgRedCol           = input.color(#ff1744, "Confirmed Outside Box — Bear Color", group = grpFvg)
+color  fvgYellowCol        = input.color(#ffca28, "Inside Box Retest — Caution Yellow Color", group = grpFvg)
+
+string fvgConsumeMode   = input.string("Close Through (Inversion)", "Box Consumed Rule (Triggers Red X)", options = ["Close Through (Inversion)", "Full Wick Fill"], tooltip = "Close Through keeps your box alive during normal limit-buy retraces and stamps a Red X the instant a candle closes cleanly through the far edge.", group = grpFvg)
+bool   fvgShowRedX      = input.bool(true, "Print Red X When Box Is Consumed (Removes Box)", group = grpFvg)
+string fvgRedXSizeStr   = input.string("Large", "Consumed Red X Size", options = ["Small", "Normal", "Large", "Huge"], group = grpFvg)
+color  fvgRedXCol       = input.color(#ff1744, "Consumed Red X Color", group = grpFvg)
+int    fvgMaxActive     = input.int(15, "Max Active FVG Boxes", minval = 1, maxval = 50, group = grpFvg)
+int    fvgMaxRedX       = input.int(25, "Max Consumed Red X Marks", minval = 0, maxval = 100, group = grpFvg)
+int    fvgRightExt      = input.int(8, "Active Box Right Offset (Bars)", minval = 0, maxval = 50, group = grpFvg)
+bool   fvgShowMidline   = input.bool(true, "Show 50% Midline (CE) on Active Boxes", group = grpFvg)
+bool   fvgShowTag       = input.bool(false, "Show Source Level Tag Inside Box", group = grpFvg)
+color  fvgBullCol       = input.color(color.new(#00e676, 80), "Bullish Key-Level FVG Color", group = grpFvg)
+color  fvgBearCol       = input.color(color.new(#ff1744, 80), "Bearish Key-Level FVG Color", group = grpFvg)
+
+bool   alertOnKeyFvg    = input.bool(true, "Alert on Fresh Key-Level FVG Birth (Entry Bar)", group = grpFvg)
+bool   alertOnFvgLaunch = input.bool(true, "Alert on Reclaim Out of Box (Yellow -> Green/Red)", group = grpFvg)
+bool   alertOnConsume   = input.bool(false, "Alert on FVG Consumed (Red X Inversion)", group = grpFvg)
+
+// ==========================================
+// USER-DEFINED TYPES
+// ==========================================
+type DailyVolPack
+    float atrBase
+    float atrFastBase
+    float atrFastLive
+    float todayTrLive
+    bool  hasForming
+
+type HtfSnap
+    array<int>   t
+    array<float> h
+    array<float> l
+    array<float> bh
+    array<float> bl
+    float        ath
+    bool         hasForming
+
+type LevelCache
+    array<float>  p1Price
+    array<string> p1Tf
+    array<string> p1Side
+    array<string> p1Date
+    array<color>  p1Col
+    array<string> p1Style
+    array<int>    p1Width
+    array<int>    p1Hits
+
+    array<float>  lvlPrice
+    array<string> lvlTf
+    array<string> lvlSide
+    array<string> lvlDate
+    array<color>  lvlCol
+    array<string> lvlStyle
+    array<int>    lvlWidth
+    array<int>    lvlHits
+    array<bool>   lvlGhost
+
+    array<float>  activePrices
+    array<string> activeTags
+
+    float         boxTop
+    float         boxBot
+    int           activeCount
+    int           ghostCount
+    int           skippedBase
+    int           skippedVol
+    float         lastFloorRef
+    float         lastBaseVol
+    float         lastActiveVol
+    bool          initialized
+
+type ActiveFvg
+    int    dir
+    float  top
+    float  bot
+    string lvlTag
+    float  lvlPrice
+    box    bx
+    line   midLn
+
+f_newLevelCache() =>
+    LevelCache.new(
+         array.new<float>(), array.new<string>(), array.new<string>(), array.new<string>(),
+         array.new<color>(), array.new<string>(), array.new<int>(), array.new<int>(),
+         array.new<float>(), array.new<string>(), array.new<string>(), array.new<string>(),
+         array.new<color>(), array.new<string>(), array.new<int>(), array.new<int>(), array.new<bool>(),
+         array.new<float>(), array.new<string>(),
+         na, na, 0, 0, 0, 0, na, na, na, false)
+
+// ==========================================
+// HELPERS
+// ==========================================
+f_lineStyle(string s) =>
+    switch s
+        "Solid"  => line.style_solid
+        "Dashed" => line.style_dashed
+        => line.style_dotted
+
+f_dateFmt(int sec) =>
+    string fmt = "MM-dd HH:mm"
+    if not na(sec)
+        if sec >= 2419200
+            fmt := "yyyy-MM"
+        else if sec >= 86400
+            fmt := "yyyy-MM-dd"
+    fmt
+
+f_getMinGap(float refPrice, string mode, float val, float vol, float mult) =>
+    switch mode
+        "Off"         => 0.0
+        "Daily ATR"   => na(vol) ? 0.0 : vol * mult
+        "Percent (%)" => math.abs(refPrice) * (val / 100.0)
+        "Ticks"       => val * syminfo.mintick
+        => val
+
+f_isConsumed(int dir, float top, float bot, float bH, float bL, float bC, string mode) =>
+    if dir == 1
+        mode == "Close Through (Inversion)" ? bC < bot : bL <= bot
+    else
+        mode == "Close Through (Inversion)" ? bC > top : bH >= top
+
+f_isLevelCooledDown(float p, int curTime, array<float> cLvls, array<int> cUntil) =>
+    bool muted = false
+    int  n     = array.size(cLvls)
+    if n > 0
+        for k = 0 to n - 1
+            if math.abs(p - array.get(cLvls, k)) <= syminfo.mintick * 0.5 and curTime < array.get(cUntil, k)
+                muted := true
+                break
+    muted
+
+// ==========================================
+// TOP-LEVEL NON-REPAINTING HTF DATA FETCHERS
+// ==========================================
+f_getDailyVolPack(int slowLen, int fastLen) =>
+    float sAtr      = ta.atr(slowLen)
+    float fAtr      = ta.atr(fastLen)
+    float cTr       = ta.tr(true)
+    bool  isForming = barstate.isrealtime or (barstate.islast and not na(time_close) and time_close > timenow)
+    float baseS     = isForming ? nz(sAtr[1], sAtr) : sAtr
+    float baseF     = isForming ? nz(fAtr[1], fAtr) : fAtr
+    DailyVolPack.new(baseS, baseF, fAtr, cTr, isForming)
+
+f_getHtfSnap(bool enabled, int maxBars) =>
+    var array<int>   tArr  = array.new<int>()
+    var array<float> hArr  = array.new<float>()
+    var array<float> lArr  = array.new<float>()
+    var array<float> bHArr = array.new<float>()
+    var array<float> bLArr = array.new<float>()
+    var float athLive = na
+    var int   lastIdx = -1
+
+    HtfSnap out = na
+    if enabled
+        athLive := na(athLive) ? high : math.max(athLive, high)
+        float bH = math.max(open, close)
+        float bL = math.min(open, close)
+
+        if bar_index != lastIdx
+            array.unshift(tArr, time)
+            array.unshift(hArr, high)
+            array.unshift(lArr, low)
+            array.unshift(bHArr, bH)
+            array.unshift(bLArr, bL)
+            if array.size(tArr) > maxBars
+                array.pop(tArr)
+                array.pop(hArr)
+                array.pop(lArr)
+                array.pop(bHArr)
+                array.pop(bLArr)
+            lastIdx := bar_index
+        else if array.size(tArr) > 0
+            array.set(tArr, 0, time)
+            array.set(hArr, 0, high)
+            array.set(lArr, 0, low)
+            array.set(bHArr, 0, bH)
+            array.set(bLArr, 0, bL)
+
+        bool emit = not useStartDate or na(time_close) or time_close >= startDate or barstate.islast
+        if emit
+            bool isForming = barstate.isrealtime or (barstate.islast and not na(time_close) and time_close > timenow)
+            out := HtfSnap.new(array.copy(tArr), array.copy(hArr), array.copy(lArr), array.copy(bHArr), array.copy(bLArr), athLive, isForming)
+    out
+
+// ==========================================
+// LEVEL COLLECTION & EVENT-DRIVEN CACHE
+// ==========================================
+f_collectRawLevels(
+     bool enabled, bool valid, string effTf, int effSec, string wickRule, float tfWeight,
+     HtfSnap snap, float boxBot, float boxTop,
+     color topCol, color botCol, string lStyle, int lWidth,
+     array<float> outPrice, array<float> outScore, array<string> outTf, array<string> outSide,
+     array<string> outDate, array<color> outCol, array<string> outStyle, array<int> outWidth
+ ) =>
+    if enabled and valid and not na(snap) and not na(snap.t) and array.size(snap.t) > 0
+        string dateFmt = f_dateFmt(effSec)
+        int startIdx   = (snap.hasForming and not includeCurrent) ? 1 : 0
+        int totalBars  = array.size(snap.t)
+        float eps      = syminfo.mintick * 0.1
+
+        float newerMaxH = na
+        float newerMinL = na
+        if startIdx > 0 and totalBars > 0
+            newerMaxH := array.get(snap.h, 0)
+            newerMinL := array.get(snap.l, 0)
+
+        if startIdx < totalBars
+            for i = startIdx to totalBars - 1
+                int   tVal = array.get(snap.t, i)
+                float hVal = array.get(snap.h, i)
+                float lVal = array.get(snap.l, i)
+                float bH   = array.get(snap.bh, i)
+                float bL   = array.get(snap.bl, i)
+
+                bool unmitH   = na(newerMaxH) or hVal > newerMaxH
+                bool unmitL   = na(newerMinL) or lVal < newerMinL
+                bool inXRange = not useStartDate or tVal >= startDate
+
+                if inXRange
+                    bool passTopRule = switch wickRule
+                        "All Highs & Lows"  => true
+                        "Actual Wicks Only" => hVal > bH
+                        => unmitH
+
+                    bool passBotRule = switch wickRule
+                        "All Highs & Lows"  => true
+                        "Actual Wicks Only" => lVal < bL
+                        => unmitL
+
+                    bool  isSwingH = (i > 0 and i < totalBars - 1) ? (hVal > array.get(snap.h, i - 1) and hVal > array.get(snap.h, i + 1)) : false
+                    bool  isSwingL = (i > 0 and i < totalBars - 1) ? (lVal < array.get(snap.l, i - 1) and lVal < array.get(snap.l, i + 1)) : false
+                    float cRange   = hVal - lVal
+                    float topRatio = cRange > 0 ? (hVal - bH) / cRange : 0.0
+                    float botRatio = cRange > 0 ? (bL - lVal) / cRange : 0.0
+                    string dtStr   = str.format_time(tVal, dateFmt, syminfo.timezone)
+
+                    if passTopRule and hVal >= boxBot - eps and hVal <= boxTop + eps
+                        float scH = tfWeight + (unmitH ? 25.0 : 0.0) + (isSwingH ? 20.0 : 0.0) + (topRatio * 15.0)
+                        array.push(outPrice, hVal)
+                        array.push(outScore, scH)
+                        array.push(outTf, effTf)
+                        array.push(outSide, "H")
+                        array.push(outDate, dtStr)
+                        array.push(outCol, topCol)
+                        array.push(outStyle, lStyle)
+                        array.push(outWidth, lWidth)
+
+                    if passBotRule and lVal >= boxBot - eps and lVal <= boxTop + eps
+                        float scL = tfWeight + (unmitL ? 25.0 : 0.0) + (isSwingL ? 20.0 : 0.0) + (botRatio * 15.0)
+                        array.push(outPrice, lVal)
+                        array.push(outScore, scL)
+                        array.push(outTf, effTf)
+                        array.push(outSide, "L")
+                        array.push(outDate, dtStr)
+                        array.push(outCol, botCol)
+                        array.push(outStyle, lStyle)
+                        array.push(outWidth, lWidth)
+
+                newerMaxH := na(newerMaxH) ? hVal : math.max(newerMaxH, hVal)
+                newerMinL := na(newerMinL) ? lVal : math.min(newerMinL, lVal)
+    true
+
+f_updateLevelCache(
+     LevelCache cache, float floorRef, float baseVol, float activeVol, bool isNewDay, bool htfChg,
+     bool v1, string eTf1, int eSec1, HtfSnap s1,
+     bool v2, string eTf2, int eSec2, HtfSnap s2,
+     bool v3, string eTf3, int eSec3, HtfSnap s3
+ ) =>
+    bool changed = false
+    bool hasAny  = (useTf1 and v1 and not na(s1)) or (useTf2 and v2 and not na(s2)) or (useTf3 and v3 and not na(s3))
+
+    if hasAny and not na(close)
+        float volStepP1 = math.max(syminfo.mintick, baseVol * 0.05)
+        float volStepP2 = math.max(syminfo.mintick, baseVol * 0.01)
+
+        bool needP1 = not cache.initialized
+             or isNewDay
+             or htfChg
+             or na(cache.lastFloorRef)
+             or floorRef < cache.lastFloorRef - syminfo.mintick * 0.5
+             or na(cache.lastBaseVol)
+             or math.abs(baseVol - cache.lastBaseVol) > syminfo.mintick * 0.5
+             or (boxBotMode != "Manual Price" and extraBotAtrs > 0 and (na(cache.lastActiveVol) or activeVol > cache.lastActiveVol + volStepP1))
+
+        bool needP2 = needP1
+             or na(cache.lastActiveVol)
+             or math.abs(activeVol - cache.lastActiveVol) >= volStepP2
+
+        if needP1
+            array.clear(cache.p1Price)
+            array.clear(cache.p1Tf)
+            array.clear(cache.p1Side)
+            array.clear(cache.p1Date)
+            array.clear(cache.p1Col)
+            array.clear(cache.p1Style)
+            array.clear(cache.p1Width)
+            array.clear(cache.p1Hits)
+
+            bool    has1 = useTf1 and v1 and not na(s1) and not na(s1.t)
+            bool    has2 = useTf2 and v2 and not na(s2) and not na(s2.t)
+            HtfSnap refS = has1 ? s1 : (has2 ? s2 : s3)
+
+            float rangeHigh = na
+            float rangeLow  = na
+            array<float> highsBelow = array.new<float>()
+            array<float> lowsBelow  = array.new<float>()
+
+            int refStart = (not na(refS) and refS.hasForming and not includeCurrent) ? 1 : 0
+            if not na(refS) and not na(refS.t) and array.size(refS.t) > refStart
+                for i = refStart to array.size(refS.t) - 1
+                    int tVal = array.get(refS.t, i)
+                    if not useStartDate or tVal >= startDate
+                        float hVal = array.get(refS.h, i)
+                        float lVal = array.get(refS.l, i)
+                        rangeHigh := na(rangeHigh) ? hVal : math.max(rangeHigh, hVal)
+                        rangeLow  := na(rangeLow)  ? lVal : math.min(rangeLow, lVal)
+                        if hVal < floorRef
+                            array.push(highsBelow, hVal)
+                        if lVal < floorRef
+                            array.push(lowsBelow, lVal)
+
+            float refAth = not na(refS) ? refS.ath : na
+            float bTop = switch boxTopMode
+                "Auto (ATH)"        => na(refAth) ? high : refAth
+                "Auto (Range High)" => na(rangeHigh) ? high : rangeHigh
+                => manualTop > 0 ? manualTop : (na(refAth) ? high : refAth)
+
+            float bBot = na
+            if boxBotMode == "Manual Price" and manualBot > 0
+                bBot := manualBot
+            else if boxBotMode == "Auto (Range Low)"
+                bBot := rangeLow
+            else
+                array<float> candArr = boxBotMode == "Auto (Closest Wick Top < Spot)" ? highsBelow : lowsBelow
+                if array.size(candArr) > 0
+                    array.sort(candArr, order.descending)
+                    array<float> uniqBelow = array.new<float>()
+                    for k = 0 to array.size(candArr) - 1
+                        float v = array.get(candArr, k)
+                        if array.size(uniqBelow) == 0 or math.abs(v - array.get(uniqBelow, array.size(uniqBelow) - 1)) >= syminfo.mintick * 0.5
+                            array.push(uniqBelow, v)
+                    int pickIdx = math.min(wickBelowRank - 1, array.size(uniqBelow) - 1)
+                    bBot := array.get(uniqBelow, pickIdx)
+                else
+                    bBot := rangeLow
+
+            if na(bBot)
+                bBot := floorRef
+            if boxBotMode != "Manual Price" and extraBotAtrs > 0 and activeVol > 0
+                bBot := bBot - (activeVol * extraBotAtrs)
+            if bBot > bTop
+                float tmp = bTop
+                bTop := bBot
+                bBot := tmp
+
+            cache.boxTop       := bTop
+            cache.boxBot       := bBot
+            cache.lastFloorRef := floorRef
+            cache.lastBaseVol  := baseVol
+
+            array<float>  rawPrice = array.new<float>()
+            array<float>  rawScore = array.new<float>()
+            array<string> rawTf    = array.new<string>()
+            array<string> rawSide  = array.new<string>()
+            array<string> rawDate  = array.new<string>()
+            array<color>  rawCol   = array.new<color>()
+            array<string> rawStyle = array.new<string>()
+            array<int>    rawWidth = array.new<int>()
+
+            f_collectRawLevels(useTf1, v1, eTf1, eSec1, filter1, weight1, s1, bBot, bTop, topCol1, botCol1, f_lineStyle(style1), width1, rawPrice, rawScore, rawTf, rawSide, rawDate, rawCol, rawStyle, rawWidth)
+            f_collectRawLevels(useTf2, v2, eTf2, eSec2, filter2, weight2, s2, bBot, bTop, topCol2, botCol2, f_lineStyle(style2), width2, rawPrice, rawScore, rawTf, rawSide, rawDate, rawCol, rawStyle, rawWidth)
+            f_collectRawLevels(useTf3, v3, eTf3, eSec3, filter3, weight3, s3, bBot, bTop, topCol3, botCol3, f_lineStyle(style3), width3, rawPrice, rawScore, rawTf, rawSide, rawDate, rawCol, rawStyle, rawWidth)
+
+            int rawCount = array.size(rawPrice)
+            array<int> rawHits = array.new<int>(rawCount, 1)
+
+            if proxMode != "Off" and rawCount > 1
+                array<int> byPrice = array.sort_indices(rawPrice, order.ascending)
+                for a = 0 to rawCount - 1
+                    int   idxA = array.get(byPrice, a)
+                    float pA   = array.get(rawPrice, idxA)
+                    float gA   = f_getMinGap(pA, proxMode, manualProxVal, baseVol, atrMult)
+                    int   hits = 1
+                    int   r    = a + 1
+                    while r < rawCount
+                        if array.get(rawPrice, array.get(byPrice, r)) - pA <= gA
+                            hits += 1
+                            r += 1
+                        else
+                            break
+                    int l = a - 1
+                    while l >= 0
+                        if pA - array.get(rawPrice, array.get(byPrice, l)) <= gA
+                            hits += 1
+                            l -= 1
+                        else
+                            break
+                    array.set(rawHits, idxA, hits)
+                    if hits > 1
+                        array.set(rawScore, idxA, array.get(rawScore, idxA) + math.min(hits - 1, 5) * 8.0)
+
+            int skipB = 0
+            if rawCount > 0
+                array<int> evalOrder = useQualityScore ? array.sort_indices(rawScore, order.descending) : array.new<int>()
+                if not useQualityScore
+                    for k = 0 to rawCount - 1
+                        array.push(evalOrder, k)
+
+                for k = 0 to rawCount - 1
+                    int   idx = array.get(evalOrder, k)
+                    float p   = array.get(rawPrice, idx)
+                    float g   = f_getMinGap(p, proxMode, manualProxVal, baseVol, atrMult)
+                    bool tooClose = false
+                    if g > 0 and array.size(cache.p1Price) > 0
+                        for j = 0 to array.size(cache.p1Price) - 1
+                            if math.abs(p - array.get(cache.p1Price, j)) <= g
+                                tooClose := true
+                                break
+                    if tooClose
+                        skipB += 1
+                    else
+                        array.push(cache.p1Price, p)
+                        array.push(cache.p1Tf, array.get(rawTf, idx))
+                        array.push(cache.p1Side, array.get(rawSide, idx))
+                        array.push(cache.p1Date, array.get(rawDate, idx))
+                        array.push(cache.p1Col, array.get(rawCol, idx))
+                        array.push(cache.p1Style, array.get(rawStyle, idx))
+                        array.push(cache.p1Width, array.get(rawWidth, idx))
+                        array.push(cache.p1Hits, array.get(rawHits, idx))
+
+            cache.skippedBase := skipB
+
+        if needP2
+            array.clear(cache.lvlPrice)
+            array.clear(cache.lvlTf)
+            array.clear(cache.lvlSide)
+            array.clear(cache.lvlDate)
+            array.clear(cache.lvlCol)
+            array.clear(cache.lvlStyle)
+            array.clear(cache.lvlWidth)
+            array.clear(cache.lvlHits)
+            array.clear(cache.lvlGhost)
+            array.clear(cache.activePrices)
+            array.clear(cache.activeTags)
+
+            int actCnt  = 0
+            int ghstCnt = 0
+            int skipV   = 0
+            int p1Count = array.size(cache.p1Price)
+
+            if p1Count > 0
+                for k = 0 to p1Count - 1
+                    float p     = array.get(cache.p1Price, k)
+                    float liveG = f_getMinGap(p, proxMode, manualProxVal, activeVol, atrMult)
+                    bool suppressedByVol = false
+                    if liveG > 0 and array.size(cache.activePrices) > 0
+                        for j = 0 to array.size(cache.activePrices) - 1
+                            if math.abs(p - array.get(cache.activePrices, j)) <= liveG
+                                suppressedByVol := true
+                                break
+
+                    if suppressedByVol and not enableGhosting
+                        skipV += 1
+                    else
+                        bool   isG     = suppressedByVol
+                        int    hits    = array.get(cache.p1Hits, k)
+                        bool   isPromo = promoteClusters and hits >= minClusterHits
+                        color  baseC   = array.get(cache.p1Col, k)
+                        string baseS   = array.get(cache.p1Style, k)
+                        int    baseW   = array.get(cache.p1Width, k)
+
+                        int promoW = baseW
+                        if isPromo
+                            promoW := switch clusWidthMode
+                                "Base + 1" => math.min(4, baseW + 1)
+                                "1"        => 1
+                                "2"        => 2
+                                "3"        => 3
+                                => 4
+
+                        color  finalC = isG ? (ghostColMode == "Custom Ghost Color" ? color.new(ghostColor, ghostTransp) : color.new(baseC, ghostTransp)) : (isPromo and clusColMode == "Custom Cluster Color" ? clusterColor : baseC)
+                        string finalS = isG ? f_lineStyle(ghostStyle) : (isPromo and clusterStyle != "Keep TF Style" ? f_lineStyle(clusterStyle) : baseS)
+                        int    finalW = isG ? ghostWidth : promoW
+
+                        array.push(cache.lvlPrice, p)
+                        array.push(cache.lvlTf, array.get(cache.p1Tf, k))
+                        array.push(cache.lvlSide, array.get(cache.p1Side, k))
+                        array.push(cache.lvlDate, array.get(cache.p1Date, k))
+                        array.push(cache.lvlCol, finalC)
+                        array.push(cache.lvlStyle, finalS)
+                        array.push(cache.lvlWidth, finalW)
+                        array.push(cache.lvlHits, hits)
+                        array.push(cache.lvlGhost, isG)
+
+                        if isG
+                            ghstCnt += 1
+                        else
+                            actCnt += 1
+                            array.push(cache.activePrices, p)
+                            string aTag = array.get(cache.p1Tf, k) + " " + array.get(cache.p1Side, k) + (hits > 1 ? " x" + str.tostring(hits) : "")
+                            array.push(cache.activeTags, aTag)
+
+            cache.activeCount   := actCnt
+            cache.ghostCount    := ghstCnt
+            cache.skippedVol    := skipV
+            cache.lastActiveVol := activeVol
+            cache.initialized   := true
+            changed             := true
+    changed
+
+// ==========================================
+// FETCH HTF DATA & AUTO DAILY ATR (4 CALLS ONLY)
+// ==========================================
+int chartSec = timeframe.in_seconds(timeframe.period)
+
+string effTf1  = tf1 == "" ? timeframe.period : tf1
+int    effSec1 = timeframe.in_seconds(effTf1)
+bool   valid1  = na(chartSec) or na(effSec1) ? true : effSec1 >= chartSec
+string reqTf1  = useTf1 and valid1 ? effTf1 : timeframe.period
+
+string effTf2  = tf2 == "" ? timeframe.period : tf2
+int    effSec2 = timeframe.in_seconds(effTf2)
+bool   valid2  = na(chartSec) or na(effSec2) ? true : effSec2 >= chartSec
+string reqTf2  = useTf2 and valid2 ? effTf2 : timeframe.period
+
+string effTf3  = tf3 == "" ? timeframe.period : tf3
+int    effSec3 = timeframe.in_seconds(effTf3)
+bool   valid3  = na(chartSec) or na(effSec3) ? true : effSec3 >= chartSec
+string reqTf3  = useTf3 and valid3 ? effTf3 : timeframe.period
+
+DailyVolPack dvp   = request.security(syminfo.tickerid, "1D", f_getDailyVolPack(atrSlowLen, atrFastLen), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+HtfSnap      snap1 = request.security(syminfo.tickerid, reqTf1, f_getHtfSnap(useTf1 and valid1, scan1), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+HtfSnap      snap2 = request.security(syminfo.tickerid, reqTf2, f_getHtfSnap(useTf2 and valid2, scan2), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+HtfSnap      snap3 = request.security(syminfo.tickerid, reqTf3, f_getHtfSnap(useTf3 and valid3, scan3), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+// Unconditional series calls (Pine v6 safe)
+bool  chg1D      = timeframe.change("1D")
+bool  chgT1      = timeframe.change(reqTf1)
+bool  chgT2      = timeframe.change(reqTf2)
+bool  chgT3      = timeframe.change(reqTf3)
+bool  htfChg     = (useTf1 and valid1 and chgT1) or (useTf2 and valid2 and chgT2) or (useTf3 and valid3 and chgT3)
+float ltfAtr     = ta.atr(fvgAtrLen)
+float armLow     = ta.lowest(low, fvgArmBars + 1)
+float armHigh    = ta.highest(high, fvgArmBars + 1)
+int   barDt1     = time - nz(time[1], time)
+int   barDt2     = nz(time[1], time) - nz(time[2], time)
+float prevClose1 = nz(close[1], open)
+float fvgH2      = high[2]
+float fvgL2      = low[2]
+float fvgO1      = open[1]
+float fvgH1      = high[1]
+float fvgL1      = low[1]
+float fvgC1      = close[1]
+
+// Session High/Low & Running Daily True Range (Replay-Safe)
+var float sessHigh     = na
+var float sessLow      = na
+var float prevDayClose = na
+
+if chg1D or na(sessLow)
+    prevDayClose := prevClose1
+    sessHigh     := high
+    sessLow      := low
+else
+    sessHigh := math.max(sessHigh, high)
+    sessLow  := math.min(sessLow, low)
+
+float sessTr    = math.max(sessHigh - sessLow, math.max(math.abs(sessHigh - prevDayClose), math.abs(sessLow - prevDayClose)))
+float baseVol   = not na(dvp) ? nz(dvp.atrBase) : 0.0
+float liveTr    = (not na(dvp) and dvp.hasForming) ? math.max(nz(dvp.todayTrLive), sessTr) : sessTr
+float liveFast  = (not na(dvp) and dvp.hasForming) ? nz(dvp.atrFastLive) : ((not na(dvp) and not na(dvp.atrFastBase) and atrFastLen > 1) ? ((atrFastLen - 1.0) * dvp.atrFastBase + sessTr) / atrFastLen : sessTr)
+float activeVol = switch atrMode
+    "Shock-Aware (Max ATR / Today TR)" => math.max(baseVol, liveTr)
+    "Fast-Adaptive (Max 14D / 3D)"     => math.max(baseVol, liveFast)
+    => baseVol
+bool isVolExpanded = proxMode == "Daily ATR" and activeVol > baseVol + syminfo.mintick * 0.1
+
+// ==========================================
+// UPDATE BAR-BY-BAR LEVEL CACHE
+// ==========================================
+var LevelCache cache = f_newLevelCache()
+bool inDateRange = not useStartDate or time >= startDate or barstate.islast
+
+if inDateRange and (barstate.isconfirmed or barstate.islast)
+    float floorRef = math.min(close, nz(sessLow, close))
+    f_updateLevelCache(cache, floorRef, baseVol, activeVol, chg1D, htfChg, valid1, effTf1, effSec1, snap1, valid2, effTf2, effSec2, snap2, valid3, effTf3, effSec3, snap3)
+
+// ==========================================
+// PERSISTENT GRAPHICS CONTAINERS
+// ==========================================
+tablePos = switch hudPos
+    "Top Right"    => position.top_right
+    "Top Left"     => position.top_left
+    "Bottom Right" => position.bottom_right
+    "Bottom Left"  => position.bottom_left
+    "Middle Right" => position.middle_right
+    => position.middle_left
+
+txtSize = switch hudSize
+    "Tiny"   => size.tiny
+    "Small"  => size.small
+    "Normal" => size.normal
+    => size.large
+
+redXSize = switch fvgRedXSizeStr
+    "Small"  => size.small
+    "Normal" => size.normal
+    "Huge"   => size.huge
+    => size.large
+
+int totalHudRows = hudSideCount * 2 + 5
+var table hud = showHud ? table.new(tablePos, 4, totalHudRows, bgcolor = bgColor, border_width = 1, border_color = color.new(color.gray, 65), frame_width = 1, frame_color = color.new(color.gray, 45)) : na
+var array<line>      wickLines  = array.new<line>()
+var array<label>     wickLabels = array.new<label>()
+var array<ActiveFvg> activeFvgs = array.new<ActiveFvg>()
+var array<label>     fvgXLabels = array.new<label>()
+
+if barstate.isfirst and showHud
+    table.merge_cells(hud, 0, 0, 3, 0)
+    table.merge_cells(hud, 0, 1, 3, 1)
+
+// ==========================================
+// SHARED STATE: SECTION 8 (LEVEL ARMING), SECTION 9 (FVG BOX) & OPT-IN COOLDOWN
+// ==========================================
+var int    actDir     = 0
+var float  actLvl     = na
+var int    actRem     = 0
+var string actTag     = ""
+var bool   actFvgUsed = false
+
+var int    pendDir    = 0
+var float  pendLvl    = na
+var int    pendCnt    = 0
+var string pendTag    = ""
+
+var array<float> lockedLvls = array.new<float>()
+var array<int>   lockedDirs = array.new<int>()
+var array<bool>  lockedSeps = array.new<bool>()
+
+var array<float> coolLvls   = array.new<float>()
+var array<int>   coolUntil  = array.new<int>()
+
+// FVG Candle Color State (0 = Neutral, 3 = FVG Birth, 2 = Confirmed Outside, 1 = Inside Box Yellow)
+var int    cbDir       = 0
+var float  cbTop       = na
+var float  cbBot       = na
+var int    cbPhase     = 0
+var int    cbYellowRem = 0
+var int    cbGreenRem  = 0
+var string cbTag       = ""
+var float  cbLvl       = na
+
+// Prune expired cooldown entries on confirmed bars
+if barstate.isconfirmed and array.size(coolLvls) > 0
+    for k = array.size(coolLvls) - 1 to 0
+        if time >= array.get(coolUntil, k)
+            array.remove(coolLvls, k)
+            array.remove(coolUntil, k)
+
+// Remember whether an FVG box already owned the candles entering this bar
+bool hadFvgOwner = enableFvg and fvgColorCandles and cbDir != 0
+
+// ==========================================
+// SECTION 8: VERBATIM LEVEL YELLOW -> CONFIRMED STATE MACHINE (PRE-FVG)
+// ==========================================
+bool   needNxsState   = colorLvlBars or enableAlerts or (enableFvg and fvgInteractMode == "NXS Confirmed Gate")
+int    lvlCount       = array.size(cache.activePrices)
+int    sec8FlipDir    = 0
+float  sec8FlipLvl    = na
+string sec8FlipTag    = ""
+int    sec8ArmDir     = 0
+float  sec8ArmLvl     = na
+string sec8ArmTag     = ""
+bool   undecidedTouch = false
+
+if needNxsState and inDateRange and lvlCount > 0 and (not hadFvgOwner or fvgInteractMode == "NXS Confirmed Gate")
+    bool justActivated = false
+    int  effConfirmDur = fvgInteractMode == "NXS Confirmed Gate" ? math.max(confirmDur, fvgArmBars) : confirmDur
+
+    if pendDir != 0
+        bool held = pendDir == 1 ? close > pendLvl : close < pendLvl
+        if held
+            pendCnt += 1
+            if pendCnt >= confirmDelay
+                actDir        := pendDir
+                actLvl        := pendLvl
+                actRem        := effConfirmDur
+                actTag        := pendTag
+                actFvgUsed    := false
+                sec8FlipDir   := pendDir
+                sec8FlipLvl   := pendLvl
+                sec8FlipTag   := pendTag
+                pendDir       := 0
+                pendLvl       := na
+                pendCnt       := 0
+                pendTag       := ""
+                justActivated := true
+        else
+            pendDir := 0
+            pendLvl := na
+            pendCnt := 0
+            pendTag := ""
+
+    if not justActivated and actRem > 0
+        bool broken = cancelOnBreak and (actDir == 1 ? close < actLvl : close > actLvl)
+        if broken
+            actDir     := 0
+            actLvl     := na
+            actRem     := 0
+            actTag     := ""
+            actFvgUsed := false
+        else
+            actRem -= 1
+            if actRem <= 0
+                actDir     := 0
+                actLvl     := na
+                actRem     := 0
+                actTag     := ""
+                actFvgUsed := false
+
+    if not justActivated
+        float  tol         = touchTol * syminfo.mintick
+        bool   allowBul    = reactDirMode != "Bearish Only (Below)"
+        bool   allowBr     = reactDirMode != "Bullish Only (Above)"
+        bool   wickOnly    = reactTrigMode == "Wick Probe Only (Same-Bar)"
+        float  bestBullLvl = na
+        string bestBullTag = ""
+        float  bestBearLvl = na
+        string bestBearTag = ""
+
+        for idx = 0 to lvlCount - 1
+            float L = array.get(cache.activePrices, idx)
+            bool  isMuted = lvlCoolMins > 0 and f_isLevelCooledDown(L, time, coolLvls, coolUntil)
+            if not isMuted
+                string T = array.get(cache.activeTags, idx)
+                if low <= L + tol and high >= L - tol and math.abs(close - L) < syminfo.mintick * 0.5
+                    undecidedTouch := true
+                if allowBul
+                    bool hitBul = wickOnly ? (open > L and low <= L + tol and close > L) : (low <= L + tol and close > L)
+                    if hitBul and (na(bestBullLvl) or L > bestBullLvl)
+                        bestBullLvl := L
+                        bestBullTag := T
+                if allowBr
+                    bool hitBr = wickOnly ? (open < L and high >= L - tol and close < L) : (high >= L - tol and close < L)
+                    if hitBr and (na(bestBearLvl) or L < bestBearLvl)
+                        bestBearLvl := L
+                        bestBearTag := T
+
+        int    trigDir = 0
+        float  trigLvl = na
+        string trigTag = ""
+        if not na(bestBullLvl) and not na(bestBearLvl)
+            if close >= open
+                trigDir := 1
+                trigLvl := bestBullLvl
+                trigTag := bestBullTag
+            else
+                trigDir := -1
+                trigLvl := bestBearLvl
+                trigTag := bestBearTag
+        else if not na(bestBullLvl)
+            trigDir := 1
+            trigLvl := bestBullLvl
+            trigTag := bestBullTag
+        else if not na(bestBearLvl)
+            trigDir := -1
+            trigLvl := bestBearLvl
+            trigTag := bestBearTag
+
+        if trigDir != 0
+            if confirmDelay == 0
+                bool sameAct0 = actRem > 0 and actDir == trigDir and not na(actLvl) and math.abs(trigLvl - actLvl) <= syminfo.mintick * 0.5
+                if not sameAct0
+                    sec8FlipDir := trigDir
+                    sec8FlipLvl := trigLvl
+                    sec8FlipTag := trigTag
+                    actFvgUsed  := false
+                actDir  := trigDir
+                actLvl  := trigLvl
+                actRem  := effConfirmDur
+                actTag  := trigTag
+                pendDir := 0
+                pendLvl := na
+                pendCnt := 0
+                pendTag := ""
+            else
+                bool samePend = pendDir == trigDir and not na(pendLvl) and math.abs(trigLvl - pendLvl) <= syminfo.mintick * 0.5
+                bool sameAct  = actRem > 0 and actDir == trigDir and not na(actLvl) and math.abs(trigLvl - actLvl) <= syminfo.mintick * 0.5
+                if not samePend and not sameAct
+                    actDir     := 0
+                    actLvl     := na
+                    actRem     := 0
+                    actTag     := ""
+                    actFvgUsed := false
+                    pendDir    := trigDir
+                    pendLvl    := trigLvl
+                    pendCnt    := 0
+                    pendTag    := trigTag
+                    sec8ArmDir := trigDir
+                    sec8ArmLvl := trigLvl
+                    sec8ArmTag := trigTag
+
+// ==========================================
+// SECTION 9: VERBATIM FRESH KEY-LEVEL FVG, RED X, HANDOFF & 3-STATE CANDLE ENGINE
+// ==========================================
+int    bornFvgDir   = 0
+string bornFvgTag   = ""
+float  bornFvgLvl   = na
+bool   bornMuted    = false
+int    launchFvgDir = 0
+string launchFvgTag = ""
+float  launchFvgLvl = na
+int    consFvgDir   = 0
+string consFvgTag   = ""
+float  consFvgLvl   = na
+
+if enableFvg and inDateRange
+    float fvgTolPrice = fvgTouchTol * syminfo.mintick
+
+    // 9a. Confirmed-Bar Maintenance: Lock Release, Box Consumption (Red X) & New Fresh FVG Spawn
+    if barstate.isconfirmed
+        // Release markup-chain locks once price separates and returns to re-test the level
+        int nLocks = array.size(lockedLvls)
+        if nLocks > 0
+            for k = nLocks - 1 to 0
+                float lP   = array.get(lockedLvls, k)
+                bool  tHit = (low <= lP + fvgTolPrice and high >= lP - fvgTolPrice)
+                     or (prevClose1 < lP and high >= lP - fvgTolPrice)
+                     or (prevClose1 > lP and low <= lP + fvgTolPrice)
+                if not tHit
+                    array.set(lockedSeps, k, true)
+                else if array.get(lockedSeps, k)
+                    array.remove(lockedLvls, k)
+                    array.remove(lockedDirs, k)
+                    array.remove(lockedSeps, k)
+
+        // Check existing active FVG boxes for consumption (Delete Box + Stamp Red X)
+        int nActBox = array.size(activeFvgs)
+        if nActBox > 0
+            for idx = nActBox - 1 to 0
+                ActiveFvg f = array.get(activeFvgs, idx)
+                if f_isConsumed(f.dir, f.top, f.bot, high, low, close, fvgConsumeMode)
+                    box.delete(f.bx)
+                    if not na(f.midLn)
+                        line.delete(f.midLn)
+                    array.remove(activeFvgs, idx)
+
+                    consFvgDir := f.dir
+                    consFvgTag := f.lvlTag
+                    consFvgLvl := f.lvlPrice
+
+                    if fvgShowRedX and fvgMaxRedX > 0
+                        float  xPrice = f.dir == 1 ? f.bot : f.top
+                        string xTip   = "CONSUMED " + (f.dir == 1 ? "BULL" : "BEAR") + " FVG | Source: " + f.lvlTag + " @ " + str.tostring(f.lvlPrice, format.mintick)
+                        label  xl     = label.new(
+                             x         = bar_index,
+                             y         = xPrice,
+                             text      = "✘",
+                             xloc      = xloc.bar_index,
+                             style     = label.style_none,
+                             textcolor = fvgRedXCol,
+                             size      = redXSize,
+                             tooltip   = xTip)
+                        array.push(fvgXLabels, xl)
+                        if array.size(fvgXLabels) > fvgMaxRedX
+                            label.delete(array.shift(fvgXLabels))
+                else
+                    box.set_right(f.bx, bar_index + fvgRightExt)
+                    if not na(f.midLn)
+                        line.set_x2(f.midLn, bar_index + fvgRightExt)
+
+        // Detect brand-new Fresh Key-Level FVG completing on this confirmed bar (Candle 3 — VERBATIM)
+        if bar_index >= 2 and lvlCount > 0
+            int  maxStepMs = (timeframe.isintraday and not na(chartSec)) ? chartSec * 1000 * 3 : 0
+            bool timeGapOk = not fvgBlockTimeGaps or maxStepMs == 0 or (barDt1 <= maxStepMs and barDt2 <= maxStepMs)
+
+            if timeGapOk
+                string effDir    = fvgDirMode == "Follow Section 8" ? reactDirMode : fvgDirMode
+                bool   allowBull = effDir != "Bearish Only (Below)" and effDir != "Bearish Only"
+                bool   allowBear = effDir != "Bullish Only (Above)" and effDir != "Bullish Only"
+
+                float minGap    = nz(ltfAtr) * fvgAtrMult
+                float maxGap    = nz(ltfAtr) * fvgMaxAtrMult
+                float bullGapSz = low - fvgH2
+                float bearGapSz = fvgL2 - high
+                bool  bullCapOk = fvgMaxAtrMult <= 0 or bullGapSz <= maxGap
+                bool  bearCapOk = fvgMaxAtrMult <= 0 or bearGapSz <= maxGap
+
+                float midRange  = fvgH1 - fvgL1
+                bool  bullMidOk = not fvgBodyFilter or (midRange > 0 and fvgC1 > fvgO1 and ((fvgC1 - fvgO1) / midRange) >= fvgMinBody)
+                bool  bearMidOk = not fvgBodyFilter or (midRange > 0 and fvgC1 < fvgO1 and ((fvgO1 - fvgC1) / midRange) >= fvgMinBody)
+
+                bool rawBull = allowBull and bullMidOk and low > fvgH2 and bullGapSz >= minGap and bullCapOk
+                bool rawBear = allowBear and bearMidOk and high < fvgL2 and bearGapSz >= minGap and bearCapOk
+
+                if rawBull or rawBear
+                    int    candDir   = rawBull ? 1 : -1
+                    float  candTop   = rawBull ? low : fvgL2
+                    float  candBot   = rawBull ? fvgH2 : high
+                    float  patLow    = math.min(fvgL2, math.min(fvgL1, low))
+                    float  patHigh   = math.max(fvgH2, math.max(fvgH1, high))
+                    float  originRef = rawBull ? candBot : candTop
+                    float  maxHead   = nz(ltfAtr) * fvgMaxHeadroom
+                    bool   isNxsMode = fvgInteractMode == "NXS Confirmed Gate"
+                    bool   isDirect  = fvgInteractMode == "Direct 3-Candle Straddle"
+
+                    int    matchIdx = -1
+                    float  matchLvl = na
+                    string matchTag = ""
+                    float  bestDist = 1e20
+
+                    if isNxsMode
+                        if actRem > 0 and actDir == candDir and (not fvgOnePerTouch or not actFvgUsed)
+                            bool  awayOk   = not fvgRequireAway or (candDir == 1 ? close > actLvl : close < actLvl)
+                            float headDist = candDir == 1 ? (candBot - actLvl) : (actLvl - candTop)
+                            bool  headOk   = fvgMaxHeadroom <= 0 or headDist <= maxHead
+                            if awayOk and headOk
+                                matchIdx := 0
+                                matchLvl := actLvl
+                                matchTag := actTag
+                    else
+                        for r = 0 to lvlCount - 1
+                            float rL = array.get(cache.activePrices, r)
+                            bool  isLocked = false
+                            if fvgOnePerTouch and array.size(lockedLvls) > 0
+                                for lk = 0 to array.size(lockedLvls) - 1
+                                    if array.get(lockedDirs, lk) == candDir and math.abs(rL - array.get(lockedLvls, lk)) <= syminfo.mintick * 0.5
+                                        isLocked := true
+                                        break
+                            if not isLocked
+                                bool  engaged  = isDirect
+                                     ? (patLow <= rL + fvgTolPrice and patHigh >= rL - fvgTolPrice)
+                                     : (armLow <= rL + fvgTolPrice and armHigh >= rL - fvgTolPrice)
+                                bool  awayOk   = not fvgRequireAway or (candDir == 1 ? close > rL : close < rL)
+                                float headDist = candDir == 1 ? (candBot - rL) : (rL - candTop)
+                                bool  headOk   = fvgMaxHeadroom <= 0 or headDist <= maxHead
+                                if engaged and awayOk and headOk
+                                    float dist = math.abs(originRef - rL)
+                                    if dist < bestDist
+                                        bestDist := dist
+                                        matchIdx := r
+                                        matchLvl := rL
+                                        matchTag := array.get(cache.activeTags, r)
+
+                    if matchIdx >= 0
+                        color  fillC  = candDir == 1 ? fvgBullCol : fvgBearCol
+                        color  brdC   = color.new(fillC, 20)
+                        int    rBar   = bar_index + fvgRightExt
+                        string boxTxt = fvgShowTag ? (matchTag + " FVG") : ""
+
+                        box bx = box.new(
+                             left         = bar_index - 2,
+                             top          = candTop,
+                             right        = rBar,
+                             bottom       = candBot,
+                             xloc         = xloc.bar_index,
+                             border_color = brdC,
+                             border_width = 1,
+                             bgcolor      = fillC,
+                             text         = boxTxt,
+                             text_size    = size.tiny,
+                             text_color   = brdC,
+                             text_halign  = text.align_right,
+                             text_valign  = text.align_center)
+
+                        line ml = na
+                        if fvgShowMidline
+                            float mid = (candTop + candBot) * 0.5
+                            ml := line.new(bar_index - 2, mid, rBar, mid, xloc = xloc.bar_index, color = brdC, style = line.style_dotted, width = 1)
+
+                        array.push(activeFvgs, ActiveFvg.new(candDir, candTop, candBot, matchTag, matchLvl, bx, ml))
+                        if array.size(activeFvgs) > fvgMaxActive
+                            ActiveFvg oldF = array.shift(activeFvgs)
+                            box.delete(oldF.bx)
+                            if not na(oldF.midLn)
+                                line.delete(oldF.midLn)
+
+                        if fvgOnePerTouch and not isNxsMode
+                            array.push(lockedLvls, matchLvl)
+                            array.push(lockedDirs, candDir)
+                            array.push(lockedSeps, false)
+                            if array.size(lockedLvls) > 25
+                                array.shift(lockedLvls)
+                                array.shift(lockedDirs)
+                                array.shift(lockedSeps)
+
+                        // Opt-in cooldown check (mutes repeat alerts & level re-arming only; never hides FVG boxes)
+                        bornMuted := lvlCoolMins > 0 and f_isLevelCooledDown(matchLvl, time, coolLvls, coolUntil)
+                        if lvlCoolMins > 0 and not bornMuted
+                            array.push(coolLvls, matchLvl)
+                            array.push(coolUntil, time + lvlCoolMins * 60000)
+                            if array.size(coolLvls) > 50
+                                array.shift(coolLvls)
+                                array.shift(coolUntil)
+
+                        // HANDOFF: Un-arm Section 8 immediately & hand candle ownership to FVG box
+                        pendDir    := 0
+                        pendLvl    := na
+                        pendCnt    := 0
+                        pendTag    := ""
+                        actDir     := 0
+                        actLvl     := na
+                        actRem     := 0
+                        actTag     := ""
+                        actFvgUsed := true
+
+                        bornFvgDir := candDir
+                        bornFvgTag := matchTag
+                        bornFvgLvl := matchLvl
+
+                        cbDir       := candDir
+                        cbTop       := candTop
+                        cbBot       := candBot
+                        cbPhase     := 3
+                        cbYellowRem := fvgMaxYellowBars
+                        cbGreenRem  := 0
+                        cbTag       := matchTag
+                        cbLvl       := matchLvl
+
+    // 9b. Advance 3-State Candle Color Machine on Candle 4+ (Historical + Live Preview)
+    if bornFvgDir == 0 and cbDir != 0
+        if f_isConsumed(cbDir, cbTop, cbBot, high, low, close, fvgConsumeMode)
+            cbDir       := 0
+            cbTop       := na
+            cbBot       := na
+            cbPhase     := 0
+            cbYellowRem := 0
+            cbGreenRem  := 0
+            cbTag       := ""
+            cbLvl       := na
+        else if cbPhase == 3
+            bool dippedIn = cbDir == 1
+                 ? (fvgReYellowOnRetest ? low < cbTop : close <= cbTop)
+                 : (fvgReYellowOnRetest ? high > cbBot : close >= cbBot)
+            if dippedIn
+                cbYellowRem -= 1
+                if cbYellowRem > 0
+                    cbPhase := 1
+                else
+                    cbDir       := 0
+                    cbTop       := na
+                    cbBot       := na
+                    cbPhase     := 0
+                    cbYellowRem := 0
+                    cbTag       := ""
+                    cbLvl       := na
+            else
+                cbPhase    := 2
+                cbGreenRem := fvgColorBars
+        else if cbPhase == 1
+            bool closedOutside = cbDir == 1 ? close > cbTop : close < cbBot
+            if closedOutside
+                cbPhase      := 2
+                cbGreenRem   := fvgColorBars
+                launchFvgDir := cbDir
+                launchFvgTag := cbTag
+                launchFvgLvl := cbLvl
+            else
+                cbYellowRem -= 1
+                if cbYellowRem <= 0
+                    cbDir       := 0
+                    cbTop       := na
+                    cbBot       := na
+                    cbPhase     := 0
+                    cbYellowRem := 0
+                    cbTag       := ""
+                    cbLvl       := na
+        else if cbPhase == 2
+            bool backInside = fvgReYellowOnRetest and (cbDir == 1 ? low < cbTop : high > cbBot)
+            if backInside
+                cbYellowRem -= 1
+                if cbYellowRem > 0
+                    cbPhase := 1
+                else
+                    cbDir       := 0
+                    cbTop       := na
+                    cbBot       := na
+                    cbPhase     := 0
+                    cbYellowRem := 0
+                    cbGreenRem  := 0
+                    cbTag       := ""
+                    cbLvl       := na
+            else
+                cbGreenRem -= 1
+                if cbGreenRem <= 0
+                    cbDir       := 0
+                    cbTop       := na
+                    cbBot       := na
+                    cbPhase     := 0
+                    cbGreenRem  := 0
+                    cbTag       := ""
+                    cbLvl       := na
+
+    // 9c. Fire Live Bar-Close FVG Alerts
+    if barstate.isconfirmed
+        if alertOnKeyFvg and bornFvgDir != 0 and not bornMuted
+            string bDir = bornFvgDir == 1 ? "BULL" : "BEAR"
+            alert("[" + syminfo.ticker + " " + timeframe.period + "] FRESH " + bDir + " FVG BIRTH (ENTRY) | " + bornFvgTag + " @ " + str.tostring(bornFvgLvl, format.mintick), alert.freq_once_per_bar_close)
+        if alertOnFvgLaunch and launchFvgDir != 0
+            string lDir = launchFvgDir == 1 ? "BULL (GREEN)" : "BEAR (RED)"
+            alert("[" + syminfo.ticker + " " + timeframe.period + "] FVG RECLAIMED OUTSIDE BOX — " + lDir + " | " + launchFvgTag + " @ " + str.tostring(launchFvgLvl, format.mintick), alert.freq_once_per_bar_close)
+        if alertOnConsume and consFvgDir != 0
+            string cDir = consFvgDir == 1 ? "BULL" : "BEAR"
+            alert("[" + syminfo.ticker + " " + timeframe.period + "] CONSUMED (RED X) " + cDir + " FVG | " + consFvgTag + " @ " + str.tostring(consFvgLvl, format.mintick), alert.freq_once_per_bar_close)
+
+// Optional Section 8 Pre-FVG Alerts (suppressed on the same bar if an FVG handoff already fired)
+if enableAlerts and barstate.isrealtime and bornFvgDir == 0
+    string aFreq = alertTiming == "Once Per Bar Close" ? alert.freq_once_per_bar_close : alert.freq_once_per_bar
+    if sec8FlipDir != 0
+        string dirStr = sec8FlipDir == 1 ? "BULL" : "BEAR"
+        string tagStr = str.length(sec8FlipTag) > 0 ? " (" + sec8FlipTag + ")" : ""
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] " + dirStr + " @ " + str.tostring(sec8FlipLvl, format.mintick) + tagStr + " | CONFIRMED", aFreq)
+    else if alertOnYellow and sec8ArmDir != 0
+        string dirStr = sec8ArmDir == 1 ? "BULL" : "BEAR"
+        string tagStr = str.length(sec8ArmTag) > 0 ? " (" + sec8ArmTag + ")" : ""
+        alert("[" + syminfo.ticker + " " + timeframe.period + "] " + dirStr + " @ " + str.tostring(sec8ArmLvl, format.mintick) + tagStr + " | ARMED YELLOW", aFreq)
+
+// ==========================================
+// UNIFIED BARCOLOR OUTPUT (FVG OWNS POST-HANDOFF; LEVEL OWNS PRE-FVG)
+// ==========================================
+color finalBarPaint = na
+if enableFvg and fvgColorCandles and cbDir != 0
+    if cbPhase == 3
+        finalBarPaint := cbDir == 1 ? fvgBirthBullCol : fvgBirthBearCol
+    else if cbPhase == 2
+        finalBarPaint := cbDir == 1 ? fvgGreenCol : fvgRedCol
+    else if cbPhase == 1
+        finalBarPaint := fvgYellowCol
+else if colorLvlBars and not hadFvgOwner
+    if pendDir != 0 or undecidedTouch
+        finalBarPaint := lvlYellowCol
+    else if actRem > 0
+        finalBarPaint := actDir == 1 ? lvlBullCol : lvlBearCol
+
+barcolor(finalBarPaint)
+
+// ==========================================
+// RENDER HORIZONTAL LEVEL LINES, BOX EXTENSIONS & HUD (LAST BAR)
+// ==========================================
+if barstate.islast
+    for ln in wickLines
+        line.delete(ln)
+    array.clear(wickLines)
+
+    for lb in wickLabels
+        label.delete(lb)
+    array.clear(wickLabels)
+
+    int nLiveBoxes = array.size(activeFvgs)
+    if nLiveBoxes > 0
+        int rLive = bar_index + fvgRightExt
+        for idx = 0 to nLiveBoxes - 1
+            ActiveFvg f = array.get(activeFvgs, idx)
+            box.set_right(f.bx, rLive)
+            if not na(f.midLn)
+                line.set_x2(f.midLn, rLive)
+
+    int totalFinal = array.size(cache.lvlPrice)
+    if chartVisual != "None" and totalFinal > 0
+        int x1 = chartVisual == "Short Right Rays" ? math.max(0, bar_index - 20) : math.max(0, bar_index - 1)
+        int x2 = bar_index + rightOffset
+        string extMode = switch chartVisual
+            "Horizontal Lines (Left)" => extend.left
+            "Full Width (Both)"       => extend.both
+            => extend.none
+
+        if showBoxBounds and not na(cache.boxTop) and not na(cache.boxBot)
+            string bSty = f_lineStyle(boxBoundsSty)
+            array.push(wickLines, line.new(x1, cache.boxTop, x2, cache.boxTop, xloc = xloc.bar_index, extend = extMode, color = boxBoundsCol, style = bSty, width = boxBoundsWidth))
+            array.push(wickLines, line.new(x1, cache.boxBot, x2, cache.boxBot, xloc = xloc.bar_index, extend = extMode, color = boxBoundsCol, style = bSty, width = boxBoundsWidth))
+
+        int drawn = 0
+        for idx = 0 to totalFinal - 1
+            if drawn >= 435
+                break
+            if not array.get(cache.lvlGhost, idx)
+                float p = array.get(cache.lvlPrice, idx)
+                bool inDist = not filterNearPrice or (close != 0 and (math.abs(p - close) / close) * 100.0 <= maxDistPct)
+                if inDist
+                    color  c  = array.get(cache.lvlCol, idx)
+                    string st = array.get(cache.lvlStyle, idx)
+                    int    w  = array.get(cache.lvlWidth, idx)
+                    int    ht = array.get(cache.lvlHits, idx)
+                    array.push(wickLines, line.new(x1, p, x2, p, xloc = xloc.bar_index, extend = extMode, color = c, style = st, width = w))
+                    drawn += 1
+                    if showLineLabels and (array.size(wickLabels) + array.size(fvgXLabels) < 485)
+                        string hitTag = ht > 1 ? " [x" + str.tostring(ht) + "]" : ""
+                        string tag    = array.get(cache.lvlTf, idx) + " " + array.get(cache.lvlDate, idx) + " " + array.get(cache.lvlSide, idx) + hitTag + " " + str.tostring(p, format.mintick)
+                        array.push(wickLabels, label.new(x2, p, tag, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(bgColor, 15), textcolor = c, size = size.tiny))
+
+        if enableGhosting
+            for idx = 0 to totalFinal - 1
+                if drawn >= 435
+                    break
+                if array.get(cache.lvlGhost, idx)
+                    float p = array.get(cache.lvlPrice, idx)
+                    bool inDist = not filterNearPrice or (close != 0 and (math.abs(p - close) / close) * 100.0 <= maxDistPct)
+                    if inDist
+                        color  c  = array.get(cache.lvlCol, idx)
+                        string st = array.get(cache.lvlStyle, idx)
+                        int    w  = array.get(cache.lvlWidth, idx)
+                        array.push(wickLines, line.new(x1, p, x2, p, xloc = xloc.bar_index, extend = extMode, color = c, style = st, width = w))
+                        drawn += 1
+                        if showGhostLabels and (array.size(wickLabels) + array.size(fvgXLabels) < 485)
+                            string tag = array.get(cache.lvlTf, idx) + " " + array.get(cache.lvlDate, idx) + " " + array.get(cache.lvlSide, idx) + " (G) " + str.tostring(p, format.mintick)
+                            array.push(wickLabels, label.new(x2, p, tag, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(bgColor, 45), textcolor = c, size = size.tiny))
+
+    if showHud
+        table.clear(hud, 0, 2, 3, totalHudRows - 1)
+        float  liveGap   = f_getMinGap(close, proxMode, manualProxVal, activeVol, atrMult)
+        string expTag    = isVolExpanded ? " [EXP]" : ""
+        string volHeader = proxMode == "Daily ATR"
+             ? "1D Vol" + expTag + ": " + str.tostring(activeVol, format.mintick) + " | Gap: " + str.tostring(liveGap, format.mintick)
+             : "Spacing (" + proxMode + "): " + str.tostring(liveGap, format.mintick)
+
+        string boxStr    = "Active: " + str.tostring(cache.activeCount) + " | Ghost: " + str.tostring(cache.ghostCount) + " | Skip: " + str.tostring(cache.skippedBase + cache.skippedVol)
+        color  hdrTxtCol = isVolExpanded ? color.new(#ffb74d, 0) : textColor
+
+        table.cell(hud, 0, 0, volHeader, text_color = hdrTxtCol, bgcolor = headerBg, text_size = txtSize, text_halign = text.align_center)
+        table.cell(hud, 0, 1, boxStr, text_color = color.silver, bgcolor = headerBg, text_size = size.tiny, text_halign = text.align_center)
+
+        table.cell(hud, 0, 2, "TF", text_color = color.silver, bgcolor = headerBg, text_size = txtSize, text_halign = text.align_center)
+        table.cell(hud, 1, 2, "Wick", text_color = color.silver, bgcolor = headerBg, text_size = txtSize, text_halign = text.align_center)
+        table.cell(hud, 2, 2, "Price", text_color = color.silver, bgcolor = headerBg, text_size = txtSize, text_halign = text.align_right)
+        table.cell(hud, 3, 2, "Dist %", text_color = color.silver, bgcolor = headerBg, text_size = txtSize, text_halign = text.align_right)
+
+        array<int> sortIdx  = array.sort_indices(cache.lvlPrice, order.descending)
+        array<int> aboveIdx = array.new<int>()
+        array<int> belowIdx = array.new<int>()
+
+        if array.size(sortIdx) > 0
+            for k = 0 to array.size(sortIdx) - 1
+                int orig = array.get(sortIdx, k)
+                if showGhostsInHud or not array.get(cache.lvlGhost, orig)
+                    if array.get(cache.lvlPrice, orig) >= close
+                        array.push(aboveIdx, orig)
+                    else
+                        array.push(belowIdx, orig)
+
+        int row      = 3
+        int abvTotal = array.size(aboveIdx)
+        int abvStart = math.max(0, abvTotal - hudSideCount)
+        if abvTotal > 0
+            for k = abvStart to abvTotal - 1
+                int    orig = array.get(aboveIdx, k)
+                float  p    = array.get(cache.lvlPrice, orig)
+                int    ht   = array.get(cache.lvlHits, orig)
+                bool   isG  = array.get(cache.lvlGhost, orig)
+                float  dp   = close != 0 ? ((p - close) / close) * 100.0 : 0.0
+                string wLbl = array.get(cache.lvlSide, orig) + (isG ? " (G)" : (ht > 1 ? " x" + str.tostring(ht) : ""))
+                color  rCol = isG ? color.new(color.gray, 15) : array.get(cache.lvlCol, orig)
+                table.cell(hud, 0, row, array.get(cache.lvlTf, orig), text_color = isG ? color.gray : textColor, text_size = txtSize, text_halign = text.align_center)
+                table.cell(hud, 1, row, wLbl, text_color = rCol, text_size = txtSize, text_halign = text.align_center)
+                table.cell(hud, 2, row, str.tostring(p, format.mintick), text_color = rCol, text_size = txtSize, text_halign = text.align_right)
+                table.cell(hud, 3, row, str.format("+{0,number,0.00}%", dp), text_color = isG ? color.gray : color.new(#26a69a, 0), text_size = txtSize, text_halign = text.align_right)
+                row += 1
+
+        table.cell(hud, 0, row, timeframe.period, text_color = color.yellow, bgcolor = spotBg, text_size = txtSize, text_halign = text.align_center)
+        table.cell(hud, 1, row, "SPOT", text_color = color.yellow, bgcolor = spotBg, text_size = txtSize, text_halign = text.align_center)
+        table.cell(hud, 2, row, str.tostring(close, format.mintick), text_color = color.white, bgcolor = spotBg, text_size = txtSize, text_halign = text.align_right)
+        table.cell(hud, 3, row, "0.00%", text_color = color.yellow, bgcolor = spotBg, text_size = txtSize, text_halign = text.align_right)
+        row += 1
+
+        int blwCount = math.min(hudSideCount, array.size(belowIdx))
+        if blwCount > 0
+            for k = 0 to blwCount - 1
+                int    orig = array.get(belowIdx, k)
+                float  p    = array.get(cache.lvlPrice, orig)
+                int    ht   = array.get(cache.lvlHits, orig)
+                bool   isG  = array.get(cache.lvlGhost, orig)
+                float  dp   = close != 0 ? ((p - close) / close) * 100.0 : 0.0
+                string wLbl = array.get(cache.lvlSide, orig) + (isG ? " (G)" : (ht > 1 ? " x" + str.tostring(ht) : ""))
+                color  rCol = isG ? color.new(color.gray, 15) : array.get(cache.lvlCol, orig)
+                table.cell(hud, 0, row, array.get(cache.lvlTf, orig), text_color = isG ? color.gray : textColor, text_size = txtSize, text_halign = text.align_center)
+                table.cell(hud, 1, row, wLbl, text_color = rCol, text_size = txtSize, text_halign = text.align_center)
+                table.cell(hud, 2, row, str.tostring(p, format.mintick), text_color = rCol, text_size = txtSize, text_halign = text.align_right)
+                table.cell(hud, 3, row, str.format("{0,number,0.00}%", dp), text_color = isG ? color.gray : color.new(#ef5350, 0), text_size = txtSize, text_halign = text.align_right)
+                row += 1
